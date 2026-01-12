@@ -7,7 +7,7 @@ import { supabase } from "@/lib/supabaseClient";
 // Shadcn UI
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator"; // 区切り線用
+import { Separator } from "@/components/ui/separator";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -16,18 +16,30 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // 既にログイン済みならリダイレクト
+  // ■ 修正ポイント: ログイン状態をより強力に監視する
   useEffect(() => {
-    const checkUser = async () => {
-      const { data } = await supabase.auth.getSession();
-      if (data.session) {
+    // 1. ページを開いた瞬間にすでにログインしているかチェック
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session) {
         router.replace("/onboarding");
       }
-    };
-    checkUser();
+    });
+
+    // 2. ログイン状態の変化（Googleから戻ってきた時など）をリアルタイムで監視
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      // ログイン成功イベント(SIGNED_IN)をキャッチしたら即座に移動
+      if (event === "SIGNED_IN" && session) {
+        router.replace("/onboarding");
+      }
+    });
+
+    // クリーンアップ関数
+    return () => subscription.unsubscribe();
   }, [router]);
 
-  // メールログイン
+  // メールログイン処理
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -39,6 +51,8 @@ export default function LoginPage() {
         password,
       });
       if (error) throw error;
+      // 成功時は useEffect の onAuthStateChange が感知して飛ばしてくれるので
+      // ここで router.push を書く必要はありませんが、念のため書いてもOK
       router.replace("/onboarding");
     } catch (error: any) {
       setErrorMsg("ログインに失敗しました: " + error.message);
@@ -47,19 +61,19 @@ export default function LoginPage() {
     }
   };
 
-  // Googleログイン (新規追加)
+  // Googleログイン処理
   const handleGoogleLogin = async () => {
     setLoading(true);
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          // ログイン後の戻り先URL (本番環境に合わせて自動で決まります)
+          // 本番環境(Vercel)でもローカルでも動くように自動設定
           redirectTo: `${window.location.origin}/onboarding`,
         },
       });
       if (error) throw error;
-      // Googleの認証画面へ飛ぶのでここでは何もしなくてOK
+      // Google認証画面へリダイレクトされるので、ローディング状態のままにしておく
     } catch (error: any) {
       setErrorMsg("Googleログインエラー: " + error.message);
       setLoading(false);
@@ -71,9 +85,7 @@ export default function LoginPage() {
       <div className="w-full max-w-sm space-y-8 bg-white p-8 rounded-[32px] shadow-sm">
         <div className="text-center">
           <h1 className="text-2xl font-extrabold text-slate-900">ログイン</h1>
-          <p className="mt-2 text-sm text-slate-500">
-            Otonovaへようこそ
-          </p>
+          <p className="mt-2 text-sm text-slate-500">Otonovaへようこそ</p>
         </div>
 
         {errorMsg && (
