@@ -69,7 +69,7 @@ export default function LoginPage() {
         provider: "google",
         options: {
           // 本番環境(Vercel)でもローカルでも動くように自動設定
-          redirectTo: `${window.location.origin}/onboarding`,
+          redirectTo: `${window.location.origin}/auth/callback`,
         },
       });
       if (error) throw error;
