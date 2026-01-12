@@ -6,11 +6,10 @@ import { getMyRole, setMyRole, type UserRole } from "@/lib/userProfile";
 import { supabase } from "@/lib/supabaseClient";
 
 // Shadcn UI
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
 // Icons
-import { Music, Building2, ChevronRight, Sparkles, CheckCircle2 } from "lucide-react";
+import { ChevronRight, CheckCircle2 } from "lucide-react";
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -19,24 +18,66 @@ export default function OnboardingPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    let mounted = true;
+
     const checkSession = async () => {
-      // セッション確認
-      const { data } = await supabase.auth.getSession();
-      if (!data.session) {
-        router.replace("/login");
-        return;
-      }
+      try {
+        // 1. まず現在のセッションを取得
+        const { data: { session }, error } = await supabase.auth.getSession();
+        
+        // セッションがない場合、すぐに追い返さずに少しだけ待つ（OAuthの処理待ち）
+        if (!session) {
+          // auth状態の変化を監視して、ログイン完了を待つ
+          const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, newSession) => {
+             if (event === 'SIGNED_IN' && newSession) {
+               // 遅れてログイン確認できたら、ロールチェックへ進む
+               await checkRoleAndRedirect();
+             } else if (event === 'SIGNED_OUT') {
+               if(mounted) router.replace("/login");
+             }
+          });
+          
+          // 3秒待ってもダメならログイン画面へ（タイムアウト設定）
+          setTimeout(async () => {
+             const { data } = await supabase.auth.getSession();
+             if (!data.session && mounted) {
+               router.replace("/login");
+             }
+          }, 3000);
+          
+          return () => subscription.unsubscribe();
+        } else {
+          // すでにセッションがある場合はロールチェックへ
+          await checkRoleAndRedirect();
+        }
 
-      // 既にロール設定済みならリダイレクト
-      const role = await getMyRole();
-      if (role) {
-        router.replace(role === "facility" ? "/facility" : "/musician");
-        return;
+      } catch (e) {
+        console.error(e);
+        if(mounted) router.replace("/login");
       }
-
-      setLoading(false);
     };
+
+    // ロール確認とリダイレクトのロジック
+    const checkRoleAndRedirect = async () => {
+      try {
+        const role = await getMyRole();
+        if (role) {
+          // すでにロール設定済みなら、それぞれのホームへ転送
+          if(mounted) router.replace(role === "facility" ? "/facility" : "/musician");
+        } else {
+          // ロール未設定なら、この画面を表示（ローディング終了）
+          if(mounted) setLoading(false);
+        }
+      } catch (e) {
+        console.error("Role check failed", e);
+        // エラーでも一旦画面は表示させる（リトライできるように）
+        if(mounted) setLoading(false);
+      }
+    };
+
     checkSession();
+
+    return () => { mounted = false; };
   }, [router]);
 
   const handleChoose = async (role: UserRole) => {
@@ -65,6 +106,7 @@ export default function OnboardingPage() {
         <Skeleton className="h-8 w-48 rounded-full" />
         <Skeleton className="h-64 w-full max-w-sm rounded-[40px]" />
         <Skeleton className="h-64 w-full max-w-sm rounded-[40px]" />
+        <p className="text-xs text-slate-400 animate-pulse">認証情報を確認中...</p>
       </div>
     );
   }
